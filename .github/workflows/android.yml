@@ -1,0 +1,38 @@
+name: Android verification and patch release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify and build
+        run: bash gradlew testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoxRelay-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish patch pre-release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0.1 >/dev/null 2>&1; then
+            echo "v1.0.1 already exists; not overwriting it."
+          else
+            gh release create v1.0.1 app/build/outputs/apk/debug/app-debug.apk --target "$GITHUB_SHA" --title "VoxRelay v1.0.1" --prerelease --notes "Bluetooth session and timeout fixes, speech consent and lifecycle fixes, demo isolation and portable build configuration. Unit tests and lint passed in CI; physical hardware and instrumented UI tests remain pending. CI debug signing may require uninstalling the previous debug APK, which clears app data."
+          fi
