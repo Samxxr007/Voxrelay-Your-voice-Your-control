@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (isFinishing) {
-            ttsManager.shutdown()
+            ttsManager.stop()
         }
         super.onDestroy()
     }
