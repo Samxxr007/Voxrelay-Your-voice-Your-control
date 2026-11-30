@@ -265,7 +265,7 @@ fun SettingsScreen(
 
         // About
         SectionLabel("ABOUT")
-        InfoRow("Application", "VoxRelay v1.0.0")
+        InfoRow("Application", "VoxRelay v1.0.1")
         InfoRow("Tagline", "Your voice. Your control.")
         InfoRow("Platform", "Kotlin + Jetpack Compose + Material 3")
         Spacer(modifier = Modifier.height(24.dp))
