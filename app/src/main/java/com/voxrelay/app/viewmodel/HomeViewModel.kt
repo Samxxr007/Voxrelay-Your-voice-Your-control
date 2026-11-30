@@ -120,9 +120,7 @@ class HomeViewModel @Inject constructor(
             if (result.outcome != CommandOutcome.ACKNOWLEDGED || command == BluetoothProtocol.CMD_BUZZER) {
                 _statusMessage.value = message
             }
-            if (settings.spokenConfirmations &&
-                (result.outcome != CommandOutcome.ACKNOWLEDGED || command == BluetoothProtocol.CMD_BUZZER)
-            ) {
+            if (settings.spokenConfirmations) {
                 ttsManager.speak(message, settings.speechRate)
             }
         }
