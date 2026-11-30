@@ -52,6 +52,8 @@ class SpeechRecognitionManager @Inject constructor(
             return
         }
 
+        cancel()
+
         // Prevent TTS feedback from being picked up as a voice command
         ttsManager.stop()
 
@@ -64,7 +66,12 @@ class SpeechRecognitionManager @Inject constructor(
             return
         }
 
-        if (!onDeviceAvailable && !systemAvailable) {
+        val useOnDevice = preferOffline && onDeviceAvailable
+        if (!useOnDevice && !allowNetworkFallback) {
+            _voiceState.value = VoiceState.OfflineModelUnavailable(languageTag)
+            return
+        }
+        if (!useOnDevice && !systemAvailable) {
             _voiceState.value = VoiceState.Error("Speech recognition service is unavailable on this device.")
             return
         }
@@ -75,7 +82,7 @@ class SpeechRecognitionManager @Inject constructor(
         currentSessionId = sessionId
         sessionDispatched = false
 
-        val recognizer = if (preferOffline && onDeviceAvailable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val recognizer = try { if (preferOffline && onDeviceAvailable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             _isUsingOfflineMode.value = true
             SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         } else {
@@ -83,6 +90,11 @@ class SpeechRecognitionManager @Inject constructor(
             SpeechRecognizer.createSpeechRecognizer(context)
         }
 
+        } catch (e: Exception) {
+            currentSessionId = null
+            _voiceState.value = VoiceState.Error("Unable to initialize speech recognition.")
+            return
+        }
         speechRecognizer = recognizer
         recognizer.setRecognitionListener(createListener(sessionId, languageTag, confirmBeforeExecute))
 
@@ -90,7 +102,6 @@ class SpeechRecognitionManager @Inject constructor(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
-            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             if (preferOffline && onDeviceAvailable) {
