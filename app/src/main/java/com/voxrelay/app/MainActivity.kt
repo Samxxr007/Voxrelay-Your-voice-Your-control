@@ -4,34 +4,45 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.voxrelay.app.core.voice.TextToSpeechManager
+import com.voxrelay.app.data.preferences.AppSettings
+import com.voxrelay.app.data.repository.SettingsRepository
+import com.voxrelay.app.ui.navigation.AppNavigation
+import com.voxrelay.app.ui.theme.VoxRelayTheme
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var settingsRepository: SettingsRepository
+
+    @Inject
+    lateinit var ttsManager: TextToSpeechManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
         setContent {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF111714)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "voxrelay.",
-                    color = Color(0xFFC5F36B)
-                )
+            val settings by settingsRepository.settings.collectAsStateWithLifecycle(
+                initialValue = AppSettings()
+            )
+            VoxRelayTheme(themeMode = settings.themeMode) {
+                AppNavigation(showSetupInitially = !settings.firstLaunchCompleted)
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            ttsManager.shutdown()
+        }
+        super.onDestroy()
     }
 }
