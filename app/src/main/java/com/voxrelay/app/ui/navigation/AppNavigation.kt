@@ -14,6 +14,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -69,6 +70,10 @@ fun AppNavigation(
         Screen.Settings.route
     )
 
+    val startDestination = remember {
+        if (showSetupInitially) Screen.Setup.route else Screen.Home.route
+    }
+
     Scaffold(
         containerColor = colors.background,
         bottomBar = {
@@ -112,7 +117,7 @@ fun AppNavigation(
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = if (showSetupInitially) Screen.Setup.route else Screen.Home.route,
+            startDestination = startDestination,
             modifier = Modifier.padding(innerPadding)
         ) {
             composable(Screen.Setup.route) {

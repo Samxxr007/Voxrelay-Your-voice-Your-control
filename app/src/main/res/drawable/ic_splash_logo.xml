@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- VoxRelay Splash Logo: Stylized V with voice waveform -->
+<!-- VoxRelay Splash Logo: Stylized V with integrated voice waveform -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -9,16 +9,16 @@
     <!-- Stylized V -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M24,26 L44,68 L54,46 L64,68 L84,26"
+        android:pathData="M34,30 L54,66 L74,30"
         android:strokeColor="#C5F36B"
         android:strokeWidth="6"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
 
-    <!-- Voice waveform bars integrated at the base -->
+    <!-- Subtle inner waveform bars centered below V -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M31.5,82 L31.5,90 M37.5,79 L37.5,93 M43.5,76 L43.5,96 M49.5,79 L49.5,93 M55.5,82 L55.5,90 M61.5,79 L61.5,93 M67.5,76 L67.5,96 M73.5,79 L73.5,93 M79.5,82 L79.5,90"
+        android:pathData="M38,76 L38,80 M44,74 L44,82 M50,72 L50,84 M58,72 L58,84 M64,74 L64,82 M70,76 L70,80"
         android:strokeColor="#C5F36B"
         android:strokeWidth="3"
         android:strokeLineCap="round" />

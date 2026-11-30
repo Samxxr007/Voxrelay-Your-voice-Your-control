@@ -5,20 +5,20 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- V shape -->
+    <!-- Stylized V -->
     <path
-        android:pathData="M28,30 L48,70 L54,56 L60,70 L80,30"
+        android:fillColor="#00000000"
+        android:pathData="M34,30 L54,66 L74,30"
         android:strokeColor="#C5F36B"
-        android:strokeWidth="7"
+        android:strokeWidth="6.5"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000" />
+        android:strokeLineJoin="round" />
 
-    <!-- Waveform -->
+    <!-- Voice waveform -->
     <path
-        android:pathData="M34,82 Q38,76 42,82 Q46,88 50,82 Q54,76 58,82 Q62,88 66,82 Q70,76 74,82"
+        android:fillColor="#00000000"
+        android:pathData="M38,76 L38,80 M44,74 L44,82 M50,72 L50,84 M58,72 L58,84 M64,74 L64,82 M70,76 L70,80"
         android:strokeColor="#C5F36B"
-        android:strokeWidth="3.5"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
+        android:strokeWidth="3"
+        android:strokeLineCap="round" />
 </vector>

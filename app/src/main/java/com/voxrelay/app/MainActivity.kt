@@ -25,16 +25,23 @@ class MainActivity : ComponentActivity() {
     lateinit var ttsManager: TextToSpeechManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        var isLoaded = false
+        splashScreen.setKeepOnScreenCondition { !isLoaded }
+
         setContent {
             val settings by settingsRepository.settings.collectAsStateWithLifecycle(
-                initialValue = AppSettings()
+                initialValue = null
             )
-            VoxRelayTheme(themeMode = settings.themeMode) {
-                AppNavigation(showSetupInitially = !settings.firstLaunchCompleted)
+            val loadedSettings = settings
+            if (loadedSettings != null) {
+                isLoaded = true
+                VoxRelayTheme(themeMode = loadedSettings.themeMode) {
+                    AppNavigation(showSetupInitially = !loadedSettings.firstLaunchCompleted)
+                }
             }
         }
     }
