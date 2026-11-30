@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- V shape -->
+    <path
+        android:pathData="M22,22 L42,68 L54,42 L66,68 L86,22"
+        android:strokeColor="#C5F36B"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+
+    <!-- Waveform dots at base -->
+    <path
+        android:pathData="M30,80 Q35,74 40,80 Q45,86 50,80 Q55,74 60,80 Q65,86 70,80 Q75,74 80,80"
+        android:strokeColor="#C5F36B"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>
