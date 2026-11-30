@@ -54,6 +54,7 @@ class BluetoothRepository @Inject constructor(
     private val _autoOffTimer = MutableStateFlow(AutoOffTimerState())
     val autoOffTimer: StateFlow<AutoOffTimerState> = _autoOffTimer.asStateFlow()
     private var timerJob: Job? = null
+    private var demoConnectJob: Job? = null
 
     private val demoDevice = BluetoothDeviceItem(
         name = "SmartHome360 (Demo)",
@@ -122,6 +123,19 @@ class BluetoothRepository @Inject constructor(
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     init {
+        scope.launch {
+            var previous: Boolean? = null
+            settingsRepository.settings.collect { settings ->
+                if (previous != settings.demoModeEnabled) {
+                    cancelAutoOffTimer()
+                    demoConnectJob?.cancel()
+                    _demoConnectionState.value = ConnectionState.Disconnected
+                    _demoApplianceState.value = ApplianceState.Unknown
+                    if (settings.demoModeEnabled) connectionManager.disconnect()
+                    previous = settings.demoModeEnabled
+                }
+            }
+        }
         // Cancel auto-off timer if connection is lost
         scope.launch {
             connectionState.collect { state ->
@@ -176,7 +190,7 @@ class BluetoothRepository @Inject constructor(
 
     suspend fun tryAutoConnectLastDevice() {
         val settings = settingsRepository.settings.first()
-        if (settings.demoModeEnabled || !settings.rememberLastController) return
+        if (settings.demoModeEnabled || !settings.rememberLastController || !settings.autoReconnect) return
         val lastAddr = settings.lastConnectedAddress ?: return
         if (connectionState.value is ConnectionState.Connected ||
             connectionState.value is ConnectionState.Connecting
@@ -193,6 +207,7 @@ class BluetoothRepository @Inject constructor(
         val settings = settingsRepository.settings.first()
         cancelAutoOffTimer()
         if (settings.demoModeEnabled) {
+            demoConnectJob?.cancel()
             _demoConnectionState.value = ConnectionState.Disconnected
             _demoApplianceState.value = when (val cur = _demoApplianceState.value) {
                 is ApplianceState.On -> cur.copy(isStale = true)
@@ -232,6 +247,7 @@ class BluetoothRepository @Inject constructor(
 
     fun startAutoOffTimer(durationMinutes: Int) {
         if (connectionState.value !is ConnectionState.Connected) return
+        if (durationMinutes !in 1..1440) return
         val totalSeconds = durationMinutes * 60
         timerJob?.cancel()
         _autoOffTimer.value = AutoOffTimerState(
@@ -279,7 +295,8 @@ class BluetoothRepository @Inject constructor(
     }
 
     private fun connectDemo() {
-        scope.launch {
+        demoConnectJob?.cancel()
+        demoConnectJob = scope.launch {
             _demoConnectionState.value = ConnectionState.Connecting(demoDevice.name, demoDevice.address)
             addDemoLog(DiagnosticsEntry.Direction.INFO, "[DEMO] Connecting to ${demoDevice.name}...")
             delay(400L)
@@ -298,6 +315,9 @@ class BluetoothRepository @Inject constructor(
             return CommandResult(command, null, CommandOutcome.DISCONNECTED, 0L)
         }
         val norm = command.trim().lowercase()
+        if (norm !in BluetoothProtocol.SUPPORTED_COMMANDS) {
+            return CommandResult(norm, BluetoothProtocol.RESP_INVALID_COMMAND, CommandOutcome.FAILED, 0L)
+        }
         val prev = _demoApplianceState.value
         val affectsRelay = norm != BluetoothProtocol.CMD_BUZZER && norm != BluetoothProtocol.CMD_BEEP
         if (affectsRelay) {
@@ -305,6 +325,9 @@ class BluetoothRepository @Inject constructor(
         }
         addDemoLog(DiagnosticsEntry.Direction.OUTGOING, norm)
         delay(180L)
+        if (_demoConnectionState.value !is ConnectionState.Connected) {
+            return CommandResult(norm, null, CommandOutcome.DISCONNECTED, 180L)
+        }
         val now = System.currentTimeMillis()
         _demoLastLatency.value = 180L
         _demoLastAck.value = now
