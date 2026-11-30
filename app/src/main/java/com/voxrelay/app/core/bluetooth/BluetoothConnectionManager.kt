@@ -23,12 +23,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStream
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -62,411 +62,264 @@ class BluetoothConnectionManager @Inject constructor(
     private val _lastLatencyMs = MutableStateFlow<Long?>(null)
     val lastLatencyMs: StateFlow<Long?> = _lastLatencyMs.asStateFlow()
 
+    // All transport identity, pending commands and state transitions share this lock.
+    private val lock = Any()
+    private val commandMutex = Mutex()
+    private var generation = 0L
     private var socket: BluetoothSocket? = null
     private var outputStream: OutputStream? = null
-    private var readerJob: Job? = null
     private var connectJob: Job? = null
-
-    private val connectionMutex = Mutex()
-    private val commandMutex = Mutex()
-    private val pendingLock = Any()
-    private val tokenGenerator = AtomicLong(0L)
-
-    @Volatile
-    private var intentionalDisconnect = false
-
-    private data class PendingCommand(
-        val token: Long,
-        val command: String,
-        val deferred: CompletableDeferred<BluetoothProtocol.ParsedResponse>
-    )
-
-    private var pendingCommand: PendingCommand? = null
+    private var readerJob: Job? = null
+    private data class Pending(val command: String,
+        val reply: CompletableDeferred<BluetoothProtocol.ParsedResponse?> = CompletableDeferred())
+    private var pending: Pending? = null
 
     @SuppressLint("MissingPermission")
-    fun connect(
-        device: BluetoothDevice,
-        connectionTimeoutMs: Long = 10_000L,
-        autoReconnect: Boolean = false
-    ) {
-        if (!bluetoothController.hasConnectPermission()) {
-            val msg = "Bluetooth permission denied."
-            _lastError.value = msg
-            _connectionState.value = ConnectionState.Failed(msg)
-            addLog(DiagnosticsEntry.Direction.ERROR, msg)
-            return
+    fun connect(device: BluetoothDevice, connectionTimeoutMs: Long = 10_000L,
+                autoReconnect: Boolean = false) = synchronized(lock) {
+        invalidateLocked()
+        val error = when {
+            !bluetoothController.hasConnectPermission() -> "Bluetooth permission denied."
+            !bluetoothController.isBluetoothEnabled() -> "Bluetooth is turned off."
+            else -> null
         }
-        if (!bluetoothController.isBluetoothEnabled()) {
-            val msg = "Bluetooth is turned off."
-            _lastError.value = msg
-            _connectionState.value = ConnectionState.Failed(msg)
-            addLog(DiagnosticsEntry.Direction.ERROR, msg)
-            return
+        if (error != null) {
+            failLocked(error)
+        } else {
+            beginLocked(device, connectionTimeoutMs, autoReconnect, false)
         }
+    }
 
-        connectJob?.cancel()
+    @SuppressLint("MissingPermission")
+    private fun beginLocked(device: BluetoothDevice, timeout: Long, autoReconnect: Boolean,
+                            retry: Boolean) {
+        val id = generation
+        val name = try { device.name ?: "ESP32 Controller" } catch (_: SecurityException) { "ESP32 Controller" }
+        val address = device.address
+        _connectionState.value = if (retry) ConnectionState.Reconnecting(name, address, 1, 3)
+            else ConnectionState.Connecting(name, address)
         connectJob = scope.launch {
-            establishConnection(
-                device = device,
-                connectionTimeoutMs = connectionTimeoutMs,
-                autoReconnect = autoReconnect
-            )
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    private suspend fun establishConnection(
-        device: BluetoothDevice,
-        connectionTimeoutMs: Long,
-        autoReconnect: Boolean
-    ) {
-        connectionMutex.withLock {
-            intentionalDisconnect = false
-            closeResourcesInternal()
-
-            val deviceName = try {
-                device.name ?: "ESP32 Controller"
-            } catch (_: SecurityException) {
-                "ESP32 Controller"
+            val attempts = if (retry) 3 else 1
+            var error = "Connection failed."
+            for (attempt in 1..attempts) {
+                if (retry) {
+                    synchronized(lock) {
+                        if (id != generation) return@launch
+                        _connectionState.value = ConnectionState.Reconnecting(name, address, attempt, attempts)
+                    }
+                    delay(1500L * attempt)
+                }
+                if (!bluetoothController.hasConnectPermission() || !bluetoothController.isBluetoothEnabled()) {
+                    error = "Bluetooth is disabled or permission was revoked."
+                    break
+                }
+                var candidate: BluetoothSocket? = null
+                try {
+                    bluetoothController.cancelDiscovery()
+                    val s = device.createRfcommSocketToServiceRecord(BluetoothProtocol.SPP_UUID)
+                    candidate = s
+                    synchronized(lock) {
+                        if (id != generation) { closeSocket(s); return@launch }
+                        socket = s
+                    }
+                    // Android's blocking connect is interrupted by closing the socket, not
+                    // by coroutine cancellation alone. The worker is deliberately separate.
+                    val result = CompletableDeferred<Boolean>()
+                    val worker = scope.launch {
+                        try {
+                            s.connect()
+                            result.complete(true)
+                        } catch (_: IOException) {
+                            result.complete(false)
+                        } catch (_: SecurityException) {
+                            result.complete(false)
+                        }
+                    }
+                    val connected = try {
+                        withTimeoutOrNull(timeout) { result.await() }
+                    } finally {
+                        if (!result.isCompleted) {
+                            closeSocket(s)
+                            worker.cancel()
+                        }
+                    }
+                    if (connected != true) {
+                        error = if (connected == null) "Connection timed out." else
+                            "Connection refused or occupied. Close Serial Bluetooth Terminal."
+                        closeSocket(s)
+                        synchronized(lock) { if (socket === s) socket = null }
+                        continue
+                    }
+                    val input = s.inputStream
+                    val output = s.outputStream
+                    synchronized(lock) {
+                        if (id != generation || socket !== s) { closeSocket(s); return@launch }
+                        outputStream = output
+                        _lastConnectedTimestamp.value = System.currentTimeMillis()
+                        _lastError.value = null
+                        _connectionState.value = ConnectionState.Connected(name, address)
+                        addLog(DiagnosticsEntry.Direction.INFO, "Connected to $name ($address)")
+                        readerJob = scope.launch {
+                            try {
+                                val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
+                                while (isActive) {
+                                    val line = reader.readLine() ?: break
+                                    synchronized(lock) {
+                                        if (generation == id && socket === s) acceptLocked(line)
+                                    }
+                                }
+                            } catch (_: IOException) {
+                                // EOF and socket failures take the same recovery path.
+                            } catch (_: SecurityException) {
+                            } finally {
+                                synchronized(lock) {
+                                    if (generation == id && socket === s) {
+                                        invalidateLocked()
+                                        _lastError.value = "Bluetooth connection lost."
+                                        addLog(DiagnosticsEntry.Direction.ERROR, "Bluetooth connection lost.")
+                                        if (autoReconnect) beginLocked(device, timeout, true, true)
+                                        else _connectionState.value = ConnectionState.Disconnected
+                                    }
+                                }
+                            }
+                        }
+                        scope.launch { sendForGeneration(BluetoothProtocol.CMD_STATUS, 5_000L, id) }
+                    }
+                    return@launch
+                } catch (e: CancellationException) {
+                    candidate?.let { closeSocket(it) }
+                    throw e
+                } catch (e: IOException) {
+                    candidate?.let { closeSocket(it) }
+                    error = e.message ?: "Bluetooth connection failed."
+                } catch (_: SecurityException) {
+                    candidate?.let { closeSocket(it) }
+                    error = "Bluetooth permission required."
+                }
             }
-            val deviceAddress = device.address
-
-            _connectionState.value = ConnectionState.Connecting(deviceName, deviceAddress)
-            addLog(DiagnosticsEntry.Direction.INFO, "Connecting to $deviceName ($deviceAddress)...")
-
-            bluetoothController.cancelDiscovery()
-
-            val connectedSocket = try {
-                withTimeoutOrNull(connectionTimeoutMs) {
-                    val rfcommSocket = device.createRfcommSocketToServiceRecord(BluetoothProtocol.SPP_UUID)
-                    rfcommSocket.connect()
-                    rfcommSocket
-                }
-            } catch (e: IOException) {
-                val hint = "Connection refused or occupied. Close Serial Bluetooth Terminal if connected."
-                _lastError.value = hint
-                _connectionState.value = ConnectionState.Failed(hint)
-                addLog(DiagnosticsEntry.Direction.ERROR, "Connect IOException: ${e.message}")
-                null
-            } catch (e: SecurityException) {
-                val msg = "Bluetooth permission required."
-                _lastError.value = msg
-                _connectionState.value = ConnectionState.Failed(msg)
-                addLog(DiagnosticsEntry.Direction.ERROR, msg)
-                null
-            }
-
-            if (connectedSocket == null) {
-                if (_connectionState.value is ConnectionState.Connecting) {
-                    val msg = "Connection timed out after ${connectionTimeoutMs / 1000}s."
-                    _lastError.value = msg
-                    _connectionState.value = ConnectionState.Failed(msg)
-                    addLog(DiagnosticsEntry.Direction.ERROR, msg)
-                }
-                return
-            }
-
-            try {
-                socket = connectedSocket
-                outputStream = connectedSocket.outputStream
-                val inputStream = connectedSocket.inputStream
-
-                _lastConnectedTimestamp.value = System.currentTimeMillis()
-                _lastError.value = null
-                _connectionState.value = ConnectionState.Connected(deviceName, deviceAddress)
-                addLog(DiagnosticsEntry.Direction.INFO, "Connected to $deviceName ($deviceAddress)")
-
-                startReaderLoop(inputStream, device, connectionTimeoutMs, autoReconnect)
-
-                // Automatically request status after connecting
-                scope.launch {
-                    delay(250L)
-                    sendCommand(BluetoothProtocol.CMD_STATUS)
-                }
-            } catch (e: IOException) {
-                closeResourcesInternal()
-                val msg = "Failed to open Bluetooth streams."
-                _lastError.value = msg
-                _connectionState.value = ConnectionState.Failed(msg)
-                addLog(DiagnosticsEntry.Direction.ERROR, "Stream error: ${e.message}")
-            }
-        }
-    }
-
-    private fun startReaderLoop(
-        inputStream: java.io.InputStream,
-        device: BluetoothDevice,
-        connectionTimeoutMs: Long,
-        autoReconnect: Boolean
-    ) {
-        readerJob?.cancel()
-        readerJob = scope.launch {
-            val reader = BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8))
-            try {
-                while (isActive) {
-                    val line = reader.readLine() ?: break
-                    val trimmed = line.trim()
-                    if (trimmed.isEmpty()) continue
-
-                    addLog(DiagnosticsEntry.Direction.INCOMING, trimmed)
-                    val parsed = BluetoothProtocol.parseResponse(trimmed)
-                    handleIncomingResponse(parsed)
-                }
-                if (!intentionalDisconnect) {
-                    handleUnexpectedDisconnect(device, connectionTimeoutMs, autoReconnect, "Connection closed by controller.")
-                }
-            } catch (e: IOException) {
-                if (!intentionalDisconnect) {
-                    handleUnexpectedDisconnect(device, connectionTimeoutMs, autoReconnect, "Bluetooth connection lost: ${e.message ?: "Socket closed"}")
+            synchronized(lock) {
+                if (id == generation) {
+                    invalidateLocked()
+                    failLocked(error)
                 }
             }
         }
     }
 
-    private fun handleIncomingResponse(parsed: BluetoothProtocol.ParsedResponse) {
-        if (parsed is BluetoothProtocol.ParsedResponse.Welcome) {
-            return
+    private fun acceptLocked(line: String) {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return
+        addLog(DiagnosticsEntry.Direction.INCOMING, trimmed)
+        val response = BluetoothProtocol.parseResponse(trimmed)
+        val current = pending
+        if (current != null && (BluetoothProtocol.isExpectedAckFor(current.command, response) ||
+                    response is BluetoothProtocol.ParsedResponse.InvalidCommand)) {
+            current.reply.complete(response)
+        } else if (response !is BluetoothProtocol.ParsedResponse.Welcome) {
+            addLog(DiagnosticsEntry.Direction.INFO, "Ignored unsolicited response: ${response.raw}")
         }
+    }
 
-        val consumedByPending = synchronized(pendingLock) {
-            val current = pendingCommand
-            if (current != null &&
-                (BluetoothProtocol.isExpectedAckFor(current.command, parsed) ||
-                    parsed is BluetoothProtocol.ParsedResponse.InvalidCommand)
-            ) {
-                pendingCommand = null
-                current.deferred.complete(parsed)
-                true
-            } else {
-                false
-            }
-        }
+    suspend fun sendCommand(command: String, timeoutMs: Long = 5_000L): CommandResult {
+        val id = synchronized(lock) { generation }
+        return sendForGeneration(command, timeoutMs, id)
+    }
 
-        if (!consumedByPending) {
-            // Late response after timeout or unsolicited firmware message
-            val now = System.currentTimeMillis()
-            when (parsed) {
-                is BluetoothProtocol.ParsedResponse.LightOn -> {
-                    if (_applianceState.value !is ApplianceState.CommandPending) {
-                        _applianceState.value = ApplianceState.On(isStale = false, lastAckTimestamp = now)
+    private suspend fun sendForGeneration(command: String, timeoutMs: Long, id: Long): CommandResult =
+        withContext(Dispatchers.IO) {
+            val cmd = command.trim().lowercase()
+            if (cmd !in BluetoothProtocol.SUPPORTED_COMMANDS)
+                return@withContext CommandResult(command, null, CommandOutcome.FAILED, 0L)
+            commandMutex.withLock {
+                val current = Pending(cmd)
+                val stream = synchronized(lock) {
+                    val out = outputStream
+                    if (generation != id || _connectionState.value !is ConnectionState.Connected || out == null)
+                        null
+                    else {
+                        pending = current
+                        if (cmd != BluetoothProtocol.CMD_BUZZER && cmd != BluetoothProtocol.CMD_BEEP)
+                            _applianceState.value = ApplianceState.CommandPending(cmd, stableState())
+                        out
+                    }
+                } ?: return@withLock CommandResult(cmd, null, CommandOutcome.DISCONNECTED, 0L)
+
+                val start = System.nanoTime()
+                val written = CompletableDeferred<Boolean>()
+                val writer = scope.launch {
+                    try {
+                        stream.write(BluetoothProtocol.encodeCommand(cmd))
+                        stream.flush()
+                        written.complete(true)
+                    } catch (_: IOException) {
+                        written.complete(false)
+                    } catch (_: SecurityException) {
+                        written.complete(false)
+                    }
+                }
+                try {
+                    var writeFailed = false
+                    val response = withTimeoutOrNull(timeoutMs) {
+                        if (written.await()) {
+                            synchronized(lock) {
+                                if (generation == id) addLog(DiagnosticsEntry.Direction.OUTGOING, cmd)
+                            }
+                            current.reply.await()
+                        } else { writeFailed = true; null }
+                    }
+                    val latency = (System.nanoTime() - start) / 1_000_000L
+                    synchronized(lock) {
+                        if (generation != id) {
+                            return@withLock CommandResult(cmd, null, CommandOutcome.DISCONNECTED, latency)
+                        }
+                        if (response == null) {
+                            val message = if (writeFailed) "Bluetooth write failed." else
+                                "Controller did not respond. Reconnect before sending another command."
+                            // No request IDs exist in the firmware; never reuse a stream after
+                            // an uncertain command, or a late response could acknowledge a new one.
+                            invalidateLocked()
+                            failLocked(message)
+                            _failedCommandCount.update { it + 1 }
+                            return@withLock CommandResult(cmd, null,
+                                if (writeFailed) CommandOutcome.DISCONNECTED else CommandOutcome.TIMEOUT, latency)
+                        }
+                        pending = null
+                        val now = System.currentTimeMillis()
+                        _lastLatencyMs.value = latency
+                        if (response is BluetoothProtocol.ParsedResponse.InvalidCommand) {
+                            val message = "Controller rejected command: Invalid Command"
+                            _lastError.value = message
+                            _failedCommandCount.update { it + 1 }
+                            if (_applianceState.value is ApplianceState.CommandPending)
+                                _applianceState.value = ApplianceState.CommandFailed(message, stableState())
+                            return@withLock CommandResult(cmd, response.raw, CommandOutcome.FAILED, latency, now)
+                        }
+                        when (response) {
+                            is BluetoothProtocol.ParsedResponse.LightOn -> _applianceState.value = ApplianceState.On(false, now)
+                            is BluetoothProtocol.ParsedResponse.LightOff -> _applianceState.value = ApplianceState.Off(false, now)
+                            else -> Unit
+                        }
                         _lastAckTimestamp.value = now
+                        _lastError.value = null
+                        addLog(DiagnosticsEntry.Direction.INFO, "Ack '${response.raw}' in ${latency}ms", latency)
+                        CommandResult(cmd, response.raw, CommandOutcome.ACKNOWLEDGED, latency, now)
                     }
-                    addLog(DiagnosticsEntry.Direction.INFO, "Late/unsolicited state sync: Light ON")
-                }
-                is BluetoothProtocol.ParsedResponse.LightOff -> {
-                    if (_applianceState.value !is ApplianceState.CommandPending) {
-                        _applianceState.value = ApplianceState.Off(isStale = false, lastAckTimestamp = now)
-                        _lastAckTimestamp.value = now
+                } finally {
+                    synchronized(lock) {
+                        if (generation == id && pending === current) {
+                            invalidateLocked()
+                            failLocked("Command interrupted. Reconnect to synchronize controller state.")
+                        }
                     }
-                    addLog(DiagnosticsEntry.Direction.INFO, "Late/unsolicited state sync: Light OFF")
-                }
-                else -> {
-                    addLog(DiagnosticsEntry.Direction.INFO, "Ignored unrequested/late response: ${parsed.raw}")
+                    writer.cancel()
                 }
             }
         }
-    }
 
-    private suspend fun handleUnexpectedDisconnect(
-        device: BluetoothDevice,
-        connectionTimeoutMs: Long,
-        autoReconnect: Boolean,
-        reason: String
-    ) {
-        closeResourcesInternal()
-        markApplianceStateStale()
-        _lastError.value = reason
-        addLog(DiagnosticsEntry.Direction.ERROR, reason)
-
-        if (!autoReconnect) {
-            _connectionState.value = ConnectionState.Disconnected
-            return
-        }
-
-        val maxAttempts = 3
-        val deviceName = try {
-            @SuppressLint("MissingPermission")
-            if (bluetoothController.hasConnectPermission()) device.name ?: "ESP32" else "ESP32"
-        } catch (_: SecurityException) {
-            "ESP32"
-        }
-
-        for (attempt in 1..maxAttempts) {
-            if (intentionalDisconnect || !bluetoothController.isBluetoothEnabled()) {
-                _connectionState.value = ConnectionState.Disconnected
-                return
-            }
-            _connectionState.value = ConnectionState.Reconnecting(
-                deviceName = deviceName,
-                deviceAddress = device.address,
-                attempt = attempt,
-                maxAttempts = maxAttempts
-            )
-            addLog(DiagnosticsEntry.Direction.INFO, "Reconnecting attempt $attempt/$maxAttempts...")
-            delay(1500L * attempt)
-            establishConnection(device, connectionTimeoutMs, autoReconnect = false)
-            if (_connectionState.value is ConnectionState.Connected) {
-                return
-            }
-        }
-
-        _connectionState.value = ConnectionState.Failed("Reconnection failed after $maxAttempts attempts.")
-    }
-
-    suspend fun sendCommand(
-        command: String,
-        timeoutMs: Long = 5_000L
-    ): CommandResult = withContext(Dispatchers.IO) {
-        val normalizedCmd = command.trim().lowercase()
-        if (normalizedCmd !in BluetoothProtocol.SUPPORTED_COMMANDS) {
-            return@withContext CommandResult(
-                command = command,
-                response = null,
-                outcome = CommandOutcome.FAILED,
-                latencyMs = 0L
-            )
-        }
-
-        if (_connectionState.value !is ConnectionState.Connected || outputStream == null) {
-            return@withContext CommandResult(
-                command = normalizedCmd,
-                response = null,
-                outcome = CommandOutcome.DISCONNECTED,
-                latencyMs = 0L
-            )
-        }
-
-        // Only one outstanding command awaiting acknowledgement at a time
-        commandMutex.withLock {
-            val stream = outputStream
-            if (_connectionState.value !is ConnectionState.Connected || stream == null) {
-                return@withLock CommandResult(
-                    command = normalizedCmd,
-                    response = null,
-                    outcome = CommandOutcome.DISCONNECTED,
-                    latencyMs = 0L
-                )
-            }
-
-            val previousState = unwrapPreviousStableState(_applianceState.value)
-            val affectsRelay = normalizedCmd != BluetoothProtocol.CMD_BUZZER &&
-                normalizedCmd != BluetoothProtocol.CMD_BEEP
-
-            if (affectsRelay) {
-                _applianceState.value = ApplianceState.CommandPending(normalizedCmd, previousState)
-            }
-
-            val token = tokenGenerator.incrementAndGet()
-            val deferred = CompletableDeferred<BluetoothProtocol.ParsedResponse>()
-            synchronized(pendingLock) {
-                pendingCommand = PendingCommand(token, normalizedCmd, deferred)
-            }
-
-            val startTime = System.currentTimeMillis()
-            try {
-                stream.write(BluetoothProtocol.encodeCommand(normalizedCmd))
-                stream.flush()
-                addLog(DiagnosticsEntry.Direction.OUTGOING, normalizedCmd)
-            } catch (e: IOException) {
-                synchronized(pendingLock) {
-                    if (pendingCommand?.token == token) pendingCommand = null
-                }
-                _failedCommandCount.update { it + 1 }
-                val err = "Write failed: ${e.message ?: "Stream closed"}"
-                _lastError.value = err
-                addLog(DiagnosticsEntry.Direction.ERROR, err)
-                if (affectsRelay) {
-                    _applianceState.value = ApplianceState.CommandFailed("Write failed", previousState)
-                }
-                return@withLock CommandResult(
-                    command = normalizedCmd,
-                    response = null,
-                    outcome = CommandOutcome.DISCONNECTED,
-                    latencyMs = System.currentTimeMillis() - startTime
-                )
-            }
-
-            val response = withTimeoutOrNull(timeoutMs) {
-                deferred.await()
-            }
-
-            // Clear pending token if it wasn't already cleared (e.g. on timeout)
-            synchronized(pendingLock) {
-                if (pendingCommand?.token == token) {
-                    pendingCommand = null
-                }
-            }
-
-            val latency = System.currentTimeMillis() - startTime
-
-            if (response == null) {
-                _failedCommandCount.update { it + 1 }
-                val timeoutMsg = "Controller did not respond."
-                _lastError.value = timeoutMsg
-                addLog(DiagnosticsEntry.Direction.ERROR, "$timeoutMsg (timeout ${timeoutMs}ms for '$normalizedCmd')")
-                if (affectsRelay) {
-                    _applianceState.value = ApplianceState.CommandFailed(timeoutMsg, previousState)
-                }
-                return@withLock CommandResult(
-                    command = normalizedCmd,
-                    response = null,
-                    outcome = CommandOutcome.TIMEOUT,
-                    latencyMs = latency
-                )
-            }
-
-            val now = System.currentTimeMillis()
-            _lastLatencyMs.value = latency
-
-            return@withLock when (response) {
-                is BluetoothProtocol.ParsedResponse.LightOn -> {
-                    _lastAckTimestamp.value = now
-                    _applianceState.value = ApplianceState.On(isStale = false, lastAckTimestamp = now)
-                    addLog(DiagnosticsEntry.Direction.INFO, "Ack '${response.raw}' in ${latency}ms", latency)
-                    CommandResult(normalizedCmd, response.raw, CommandOutcome.ACKNOWLEDGED, latency, now)
-                }
-                is BluetoothProtocol.ParsedResponse.LightOff -> {
-                    _lastAckTimestamp.value = now
-                    _applianceState.value = ApplianceState.Off(isStale = false, lastAckTimestamp = now)
-                    addLog(DiagnosticsEntry.Direction.INFO, "Ack '${response.raw}' in ${latency}ms", latency)
-                    CommandResult(normalizedCmd, response.raw, CommandOutcome.ACKNOWLEDGED, latency, now)
-                }
-                is BluetoothProtocol.ParsedResponse.BuzzerCompleted -> {
-                    _lastAckTimestamp.value = now
-                    addLog(DiagnosticsEntry.Direction.INFO, "Ack '${response.raw}' in ${latency}ms", latency)
-                    CommandResult(normalizedCmd, response.raw, CommandOutcome.ACKNOWLEDGED, latency, now)
-                }
-                is BluetoothProtocol.ParsedResponse.InvalidCommand -> {
-                    _failedCommandCount.update { it + 1 }
-                    val msg = "Controller rejected command: Invalid Command"
-                    _lastError.value = msg
-                    if (affectsRelay) {
-                        _applianceState.value = ApplianceState.CommandFailed(msg, previousState)
-                    }
-                    CommandResult(normalizedCmd, response.raw, CommandOutcome.FAILED, latency, now)
-                }
-                else -> {
-                    _failedCommandCount.update { it + 1 }
-                    if (affectsRelay) {
-                        _applianceState.value = ApplianceState.CommandFailed("Unexpected response", previousState)
-                    }
-                    CommandResult(normalizedCmd, response.raw, CommandOutcome.FAILED, latency, now)
-                }
-            }
-        }
-    }
-
-    fun disconnect() {
-        intentionalDisconnect = true
-        connectJob?.cancel()
-        scope.launch {
-            connectionMutex.withLock {
-                closeResourcesInternal()
-                markApplianceStateStale()
-                _connectionState.value = ConnectionState.Disconnected
-                addLog(DiagnosticsEntry.Direction.INFO, "Disconnected by user.")
-            }
-        }
+    fun disconnect() = synchronized(lock) {
+        invalidateLocked()
+        _connectionState.value = ConnectionState.Disconnected
+        addLog(DiagnosticsEntry.Direction.INFO, "Disconnected by user.")
     }
 
     fun clearDiagnostics() {
@@ -475,49 +328,43 @@ class BluetoothConnectionManager @Inject constructor(
         _lastError.value = null
     }
 
-    private fun closeResourcesInternal() {
-        synchronized(pendingLock) {
-            pendingCommand?.deferred?.cancel()
-            pendingCommand = null
-        }
+    private fun invalidateLocked() {
+        generation++
+        pending?.reply?.complete(null)
+        pending = null
+        connectJob?.cancel()
+        connectJob = null
         readerJob?.cancel()
         readerJob = null
-        try {
-            outputStream?.close()
-        } catch (_: IOException) {
-        }
-        outputStream = null
-        try {
-            socket?.close()
-        } catch (_: IOException) {
-        }
+        val old = socket
         socket = null
-    }
-
-    private fun unwrapPreviousStableState(state: ApplianceState): ApplianceState {
-        return when (state) {
-            is ApplianceState.CommandPending -> unwrapPreviousStableState(state.previousState)
-            is ApplianceState.CommandFailed -> unwrapPreviousStableState(state.previousState)
-            else -> state
-        }
-    }
-
-    private fun markApplianceStateStale() {
-        _applianceState.value = when (val current = unwrapPreviousStableState(_applianceState.value)) {
-            is ApplianceState.On -> current.copy(isStale = true)
-            is ApplianceState.Off -> current.copy(isStale = true)
+        outputStream = null
+        old?.let { closeSocket(it) }
+        _applianceState.value = when (val state = stableState()) {
+            is ApplianceState.On -> state.copy(isStale = true)
+            is ApplianceState.Off -> state.copy(isStale = true)
             else -> ApplianceState.Unknown
         }
     }
 
+    private fun stableState(state: ApplianceState = _applianceState.value): ApplianceState = when (state) {
+        is ApplianceState.CommandPending -> stableState(state.previousState)
+        is ApplianceState.CommandFailed -> stableState(state.previousState)
+        else -> state
+    }
+
+    private fun closeSocket(s: BluetoothSocket) {
+        try { s.close() } catch (_: IOException) {} catch (_: SecurityException) {}
+    }
+
+    private fun failLocked(message: String) {
+        _lastError.value = message
+        _connectionState.value = ConnectionState.Failed(message)
+        addLog(DiagnosticsEntry.Direction.ERROR, message)
+    }
+
     private fun addLog(direction: DiagnosticsEntry.Direction, message: String, latencyMs: Long? = null) {
-        val entry = DiagnosticsEntry(
-            direction = direction,
-            message = message,
-            latencyMs = latencyMs
-        )
-        _diagnosticsLog.update { current ->
-            (listOf(entry) + current).take(200)
-        }
+        val entry = DiagnosticsEntry(direction = direction, message = message, latencyMs = latencyMs)
+        _diagnosticsLog.update { (listOf(entry) + it).take(200) }
     }
 }
