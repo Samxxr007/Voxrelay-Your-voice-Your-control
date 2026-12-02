@@ -12,6 +12,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Promote verified v1.0.1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit v1.0.1 --prerelease=false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -33,13 +37,16 @@ jobs:
         with:
           name: VoxRelay-debug
           path: app/build/outputs/apk/debug/app-debug.apk
-      - name: Publish patch pre-release
+      - name: Publish verified version
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.0.1 >/dev/null 2>&1; then
-            echo "v1.0.1 already exists; not overwriting it."
+          VERSION=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          test -n "$VERSION"
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already exists; not overwriting it."
           else
-            gh release create v1.0.1 app/build/outputs/apk/debug/app-debug.apk --target "$GITHUB_SHA" --title "VoxRelay v1.0.1" --prerelease --notes "Bluetooth session and timeout fixes, speech consent and lifecycle fixes, demo isolation and portable build configuration. Unit tests and lint passed in CI; physical hardware and instrumented UI tests remain pending. CI debug signing may require uninstalling the previous debug APK, which clears app data."
+            gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk --target "$GITHUB_SHA" --title "VoxRelay $TAG" --notes "Android voice compatibility update. Unit tests, lint and APK build passed in CI. Physical phone and ESP32 tests remain pending. Debug signing may require uninstalling the previous APK (which clears app data)."
           fi
