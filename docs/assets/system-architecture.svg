@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="590" viewBox="0 0 960 590" role="img" aria-labelledby="title desc">
+  <title id="title">VoxRelay system architecture</title>
+  <desc id="desc">Voice input passes through Android speech recognition and a local command parser. Manual controls and parsed voice commands enter the command manager, which communicates bidirectionally with ESP32 over Bluetooth Classic SPP. The ESP32 controls a relay on GPIO 23 and a buzzer on GPIO 22. The app stores activity and displays acknowledgements with optional spoken feedback.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#819486"/></marker>
+    <marker id="lime-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#C5F36B"/></marker>
+  </defs>
+  <rect width="960" height="590" rx="20" fill="#111714"/>
+  <g font-family="Inter, Arial, sans-serif">
+    <text x="32" y="35" fill="#C5F36B" font-size="12" font-weight="700" letter-spacing="2">VOXRELAY / SYSTEM DESIGN</text>
+    <text x="32" y="64" fill="#F3F5EF" font-size="24" font-weight="700">From voice to hardware.</text>
+    <text x="928" y="60" text-anchor="end" fill="#B2B9B3" font-size="12">LOCAL-FIRST AUTOMATION</text>
+    <rect x="24" y="84" width="550" height="460" rx="14" fill="#171D19" stroke="#39423B"/>
+    <rect x="596" y="84" width="340" height="460" rx="14" fill="#171D19" stroke="#39423B"/>
+    <text x="44" y="111" fill="#C5F36B" font-size="12" font-weight="700" letter-spacing="1.4">01 / ANDROID APP</text>
+    <text x="616" y="111" fill="#C5F36B" font-size="12" font-weight="700" letter-spacing="1.4">02 / EMBEDDED CONTROLLER</text>
+    <g fill="none" stroke="#819486" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)">
+      <path d="M250 160 H284"/>
+      <path d="M414 194 V218"/>
+      <path d="M151 282 V298 H221 V321"/>
+      <path d="M414 282 V321"/>
+      <path d="M237 391 V427 H158 V453"/>
+      <path d="M405 391 V427 H434 V453"/>
+      <path d="M766 391 V424 H693 V453"/>
+      <path d="M766 424 H839 V453"/>
+    </g>
+    <g fill="#202822" stroke="#39423B">
+      <rect x="52" y="128" width="198" height="66" rx="10"/>
+      <rect x="284" y="128" width="260" height="66" rx="10"/>
+      <rect x="52" y="218" width="198" height="64" rx="10"/>
+      <rect x="284" y="218" width="260" height="64" rx="10"/>
+      <rect x="52" y="453" width="213" height="65" rx="10"/>
+      <rect x="284" y="453" width="260" height="65" rx="10"/>
+      <rect x="618" y="453" width="150" height="65" rx="10"/>
+      <rect x="779" y="453" width="135" height="65" rx="10"/>
+    </g>
+    <g fill="#29332B" stroke="#C5F36B" stroke-width="1.5">
+      <rect x="170" y="321" width="302" height="70" rx="11"/>
+      <rect x="650" y="321" width="232" height="70" rx="11"/>
+    </g>
+    <path d="M480 356 H642" fill="none" stroke="#C5F36B" stroke-width="2" marker-start="url(#lime-arrow)" marker-end="url(#lime-arrow)"/>
+    <rect x="490" y="306" width="142" height="35" rx="7" fill="#111714" stroke="#39423B"/>
+    <text x="561" y="320" fill="#C5F36B" font-size="11" font-weight="700" text-anchor="middle">BLUETOOTH CLASSIC</text>
+    <text x="561" y="333" fill="#B2B9B3" font-size="10.5" text-anchor="middle">SPP / RFCOMM</text>
+    <g fill="#F3F5EF" font-size="16" font-weight="700">
+      <text x="68" y="153">Voice input</text>
+      <text x="300" y="153">Speech recognition</text>
+      <text x="68" y="243">Manual control</text>
+      <text x="300" y="243">Local command parser</text>
+      <text x="186" y="348">Command manager</text>
+      <text x="666" y="348">ESP32 DevKit V1</text>
+      <text x="68" y="479">Activity history</text>
+      <text x="300" y="479">UI + spoken feedback</text>
+      <text x="632" y="479">Relay / light</text>
+      <text x="793" y="479">Buzzer</text>
+    </g>
+    <g fill="#B2B9B3" font-size="13">
+      <text x="68" y="174">Microphone</text>
+      <text x="300" y="174">Android SpeechRecognizer</text>
+      <text x="68" y="263">Toggle and quick actions</text>
+      <text x="300" y="263">Validated command phrases</text>
+      <text x="186" y="370">Serial commands and acknowledgements</text>
+      <text x="666" y="370">Bluetooth and GPIO control</text>
+      <text x="68" y="500">Room database</text>
+      <text x="300" y="500">State updates and optional TTS</text>
+      <text x="632" y="500">GPIO 23</text>
+      <text x="793" y="500">GPIO 22</text>
+    </g>
+    <text x="32" y="571" fill="#B2B9B3" font-size="11.5">Acknowledgements report commanded relay state, not independently measured appliance operation.</text>
+  </g>
+</svg>
