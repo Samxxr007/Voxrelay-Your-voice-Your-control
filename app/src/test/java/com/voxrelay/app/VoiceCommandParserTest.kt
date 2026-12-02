@@ -85,6 +85,20 @@ class VoiceCommandParserTest {
     }
 
     @Test
+    fun `common speech variants map to exact commands`() {
+        val samples = mapOf(
+            "Please turn on light" to BluetoothProtocol.CMD_ON,
+            "Switch off bulb please" to BluetoothProtocol.CMD_OFF,
+            "Bulb on" to BluetoothProtocol.CMD_ON,
+            "Test the buzzer" to BluetoothProtocol.CMD_BUZZER
+        )
+        samples.forEach { (phrase, command) ->
+            assertEquals(VoiceCommandParser.ParseResult.Command(command), VoiceCommandParser.parse(phrase))
+        }
+        assertTrue(VoiceCommandParser.parse("Please do not turn on light") is VoiceCommandParser.ParseResult.Unrecognized)
+    }
+
+    @Test
     fun `negated commands are rejected`() {
         val negated = listOf(
             "Don't turn on the light",
