@@ -21,7 +21,8 @@ object VoiceCommandParser {
         "turn on the bulb",
         "switch on the bulb",
         "lights on",
-        "turn it on"
+        "turn it on",
+        "turn on light", "switch on light", "bulb on", "turn on bulb", "switch on bulb"
     )
 
     private val OFF_PHRASES = setOf(
@@ -33,7 +34,8 @@ object VoiceCommandParser {
         "turn off the bulb",
         "switch off the bulb",
         "lights off",
-        "turn it off"
+        "turn it off",
+        "turn off light", "switch off light", "bulb off", "turn off bulb", "switch off bulb"
     )
 
     private val STATUS_PHRASES = setOf(
@@ -47,7 +49,7 @@ object VoiceCommandParser {
         "test buzzer",
         "activate buzzer",
         "beep",
-        "test sound"
+        "test sound", "test the buzzer", "activate the buzzer"
     )
 
     private val NEGATION_WORDS = setOf(
@@ -63,7 +65,7 @@ object VoiceCommandParser {
     }
 
     fun parse(rawText: String): ParseResult {
-        val normalized = normalize(rawText)
+        val normalized = normalize(rawText).removePrefix("please ").removeSuffix(" please").trim()
         if (normalized.isEmpty()) {
             return ParseResult.Unrecognized()
         }
