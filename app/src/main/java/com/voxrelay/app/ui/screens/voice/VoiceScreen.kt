@@ -332,7 +332,7 @@ fun VoiceScreen(
                         )
                         PrimaryButton(
                             text = "Use system recognition",
-                            onClick = { viewModel.enableNetworkFallbackAndRetry() }
+                            onClick = { viewModel.enableNetworkFallbackAndRetry(testOnly = testing) }
                         )
                     }
                 }
@@ -386,8 +386,7 @@ fun VoiceScreen(
                     if (voiceState is VoiceState.Error || voiceState is VoiceState.NotRecognized) {
                         SecondaryButton(text = "Use system recognition", onClick = {
                             // Explicitly opt in to the system provider, which may use internet.
-                            testing = false
-                            viewModel.enableNetworkFallbackAndRetry()
+                            viewModel.enableNetworkFallbackAndRetry(testOnly = testing)
                         })
                     }
                 }
