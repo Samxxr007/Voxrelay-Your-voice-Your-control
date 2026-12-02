@@ -79,6 +79,7 @@ class VoiceViewModel @Inject constructor(
 
     fun startListening(forceSystem: Boolean = false, testOnly: Boolean = false) {
         viewModelScope.launch {
+            if (speechManager.voiceState.value is VoiceState.SendingCommand) return@launch
             val settings = settingsRepository.settings.first()
             speechManager.startListening(
                 languageTag = settings.recognitionLanguage,
@@ -91,10 +92,10 @@ class VoiceViewModel @Inject constructor(
         }
     }
 
-    fun enableNetworkFallbackAndRetry() {
+    fun enableNetworkFallbackAndRetry(testOnly: Boolean = false) {
         viewModelScope.launch {
             settingsRepository.setAllowNetworkFallback(true)
-            startListening(forceSystem = true)
+            startListening(forceSystem = true, testOnly = testOnly)
         }
     }
 
