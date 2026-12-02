@@ -77,14 +77,16 @@ class VoiceViewModel @Inject constructor(
         }
     }
 
-    fun startListening() {
+    fun startListening(forceSystem: Boolean = false, testOnly: Boolean = false) {
         viewModelScope.launch {
             val settings = settingsRepository.settings.first()
             speechManager.startListening(
                 languageTag = settings.recognitionLanguage,
                 preferOffline = settings.preferOfflineRecognition,
                 allowNetworkFallback = settings.allowNetworkFallback,
-                confirmBeforeExecute = settings.confirmBeforeExecuting
+                confirmBeforeExecute = settings.confirmBeforeExecuting,
+                forceSystem = forceSystem,
+                testOnly = testOnly
             )
         }
     }
@@ -92,7 +94,17 @@ class VoiceViewModel @Inject constructor(
     fun enableNetworkFallbackAndRetry() {
         viewModelScope.launch {
             settingsRepository.setAllowNetworkFallback(true)
-            startListening()
+            startListening(forceSystem = true)
+        }
+    }
+
+    fun testMicrophone() = startListening(testOnly = true)
+
+    fun permissionDenied() = speechManager.permissionDenied()
+
+    fun requestModelDownload() {
+        viewModelScope.launch {
+            speechManager.requestModelDownload(settingsRepository.settings.first().recognitionLanguage)
         }
     }
 
@@ -108,6 +120,8 @@ class VoiceViewModel @Inject constructor(
 
     fun executeExamplePhrase(phrase: String) {
         viewModelScope.launch {
+            if (speechManager.voiceState.value is VoiceState.SendingCommand) return@launch
+            speechManager.cancel()
             val parsed = VoiceCommandParser.parse(phrase)
             if (parsed is VoiceCommandParser.ParseResult.Command) {
                 sendVoiceCommand(phrase, parsed.canonicalCommand)
