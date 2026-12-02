@@ -143,7 +143,7 @@ fun SettingsScreen(
         )
         SettingSwitchRow(
             title = "Allow network fallback",
-            subtitle = "Use online speech service if offline model is missing (requires internet)",
+            subtitle = "Allow Android's system speech provider, which may use internet",
             checked = settings.allowNetworkFallback,
             onCheckedChange = viewModel::setAllowNetworkFallback
         )
@@ -265,7 +265,7 @@ fun SettingsScreen(
 
         // About
         SectionLabel("ABOUT")
-        InfoRow("Application", "VoxRelay v1.0.1")
+        InfoRow("Application", "VoxRelay v1.0.2")
         InfoRow("Tagline", "Your voice. Your control.")
         InfoRow("Platform", "Kotlin + Jetpack Compose + Material 3")
         Spacer(modifier = Modifier.height(24.dp))
