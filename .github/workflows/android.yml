@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: voxrelay-android-main
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -15,7 +18,10 @@ jobs:
       - name: Promote verified v1.0.1 release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit v1.0.1 --prerelease=false
+        run: |
+          if [[ "$(gh release view v1.0.1 --json isPrerelease --jq .isPrerelease)" == true ]]; then
+            gh release edit v1.0.1 --prerelease=false
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
