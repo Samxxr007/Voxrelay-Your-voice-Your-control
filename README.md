@@ -99,20 +99,13 @@ The app also accepts additional supported variations. Ambiguous, negated or unre
 
 ## System architecture
 
-```mermaid
-flowchart LR
-    U["User"] --> V["Voice input"]
-    U --> M["Manual control"]
-    V --> S["Android SpeechRecognizer"]
-    S --> P["Local command parser"]
-    P --> C["Command manager"]
-    M --> C
-    C <-->|"Bluetooth Classic SPP"| E["ESP32 controller"]
-    E --> R["GPIO 23 · Relay / light"]
-    E --> B["GPIO 22 · Buzzer"]
-    C --> H["Room activity history"]
-    C --> F["UI state and spoken feedback"]
-```
+<p align="center">
+  <img src="docs/assets/system-architecture.svg" alt="VoxRelay system architecture: Android voice and manual controls, Bluetooth Classic SPP, ESP32, relay and buzzer" width="960"/>
+</p>
+
+Voice and manual inputs converge in the Android command manager. Commands travel over Bluetooth Classic SPP to the ESP32; acknowledgements update the app's state and activity history.
+
+[View full-size architecture diagram](docs/assets/system-architecture.svg)
 
 ### Bluetooth protocol
 
