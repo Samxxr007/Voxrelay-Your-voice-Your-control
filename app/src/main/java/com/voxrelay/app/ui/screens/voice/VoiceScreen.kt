@@ -35,6 +35,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,12 +65,19 @@ fun VoiceScreen(
     val colors = VoxTheme.colors
     val context = LocalContext.current
 
+    var testing by remember { mutableStateOf(false) }
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            viewModel.startListening()
+            viewModel.startListening(testOnly = testing)
+        } else {
+            viewModel.permissionDenied()
         }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.cancelListening() }
     }
 
     LaunchedEffect(Unit) {
@@ -90,6 +101,8 @@ fun VoiceScreen(
         is VoiceState.OfflineModelUnavailable -> "Offline model needed."
         is VoiceState.BluetoothDisconnected -> "Controller disconnected."
         is VoiceState.Error -> "Something went wrong."
+        is VoiceState.TestResult -> "Microphone works."
+        is VoiceState.Notice -> "Speech setup."
         VoiceState.Ready -> "Tap to speak."
     }
 
@@ -159,7 +172,8 @@ fun VoiceScreen(
                 }
                 Surface(
                     onClick = {
-                        if (isListening) {
+                        testing = false
+                        if (isListening || voiceState is VoiceState.Processing) {
                             viewModel.cancelListening()
                         } else if (BluetoothPermissions.hasAudioPermission(context)) {
                             viewModel.startListening()
@@ -168,6 +182,7 @@ fun VoiceScreen(
                         }
                     },
                     shape = CircleShape,
+                    enabled = voiceState !is VoiceState.SendingCommand,
                     color = if (isListening) colors.accent else colors.surface,
                     border = BorderStroke(1.5.dp, colors.accent),
                     modifier = Modifier.size(92.dp)
@@ -299,13 +314,14 @@ fun VoiceScreen(
                 }
                 is VoiceState.OfflineModelUnavailable -> {
                     Text(
-                        text = "Offline speech recognition model for ${voiceState.languageTag} is not installed on this device.",
+                        text = "On-device recognition for ${voiceState.languageTag} is unavailable. The service or language model may be missing.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.warning,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SecondaryButton(text = "Download model", onClick = { viewModel.requestModelDownload() })
                         SecondaryButton(
                             text = "Speech settings",
                             onClick = {
@@ -315,7 +331,7 @@ fun VoiceScreen(
                             }
                         )
                         PrimaryButton(
-                            text = "Use online fallback",
+                            text = "Use system recognition",
                             onClick = { viewModel.enableNetworkFallbackAndRetry() }
                         )
                     }
@@ -332,6 +348,9 @@ fun VoiceScreen(
                         text = "Grant microphone access",
                         onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                     )
+                    SecondaryButton(text = "App permission settings", onClick = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + context.packageName))) }
+                    })
                 }
                 is VoiceState.BluetoothDisconnected -> {
                     Text(
@@ -349,10 +368,31 @@ fun VoiceScreen(
                         textAlign = TextAlign.Center
                     )
                 }
+                is VoiceState.TestResult -> Text("Heard: ${voiceState.transcript}. No hardware command sent.", color = colors.accent, textAlign = TextAlign.Center)
+                is VoiceState.Notice -> Text(voiceState.message, color = colors.textSecondary, textAlign = TextAlign.Center)
                 VoiceState.Ready -> Unit
             }
 
             Spacer(modifier = Modifier.weight(1f))
+
+            if (voiceState !is VoiceState.Listening && voiceState !is VoiceState.Processing &&
+                voiceState !is VoiceState.SendingCommand && voiceState !is VoiceState.CommandRecognized) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton(text = "Test microphone", onClick = {
+                        testing = true
+                        if (BluetoothPermissions.hasAudioPermission(context)) viewModel.testMicrophone()
+                        else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    })
+                    if (voiceState is VoiceState.Error || voiceState is VoiceState.NotRecognized) {
+                        SecondaryButton(text = "Use system recognition", onClick = {
+                            // Explicitly opt in to the system provider, which may use internet.
+                            testing = false
+                            viewModel.enableNetworkFallbackAndRetry()
+                        })
+                    }
+                }
+                Text("System recognition may use internet.", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+            }
 
             // Selectable example commands
             Text(
@@ -374,6 +414,7 @@ fun VoiceScreen(
                 ).forEach { phrase ->
                     Surface(
                         onClick = { viewModel.executeExamplePhrase(phrase) },
+                        enabled = voiceState !is VoiceState.SendingCommand,
                         shape = RoundedCornerShape(12.dp),
                         color = colors.surface,
                         border = BorderStroke(1.dp, colors.border)
