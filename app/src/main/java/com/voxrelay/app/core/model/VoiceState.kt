@@ -16,5 +16,7 @@ sealed class VoiceState {
     data class Error(val message: String) : VoiceState()
     data object MicrophoneUnavailable : VoiceState()
     data class OfflineModelUnavailable(val languageTag: String) : VoiceState()
+    data class TestResult(val transcript: String) : VoiceState()
+    data class Notice(val message: String) : VoiceState()
     data object BluetoothDisconnected : VoiceState()
 }
